@@ -1,0 +1,21 @@
+Options -Indexes
+Options +FollowSymLinks
+
+# Protect uploads directory - no PHP execution
+<FilesMatch "\.php$">
+    <If "%{REQUEST_URI} =~ m#/uploads/#">
+        deny from all
+    </If>
+</FilesMatch>
+
+# Security headers
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set X-XSS-Protection "1; mode=block"
+</IfModule>
+
+# Hide sensitive files
+<FilesMatch "(^\.htaccess|\.sql|\.md)$">
+    Require all denied
+</FilesMatch>
