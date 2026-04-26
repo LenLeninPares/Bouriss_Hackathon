@@ -1,15 +1,15 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) session_start();
 $current = basename($_SERVER['PHP_SELF']);
 $role    = $_SESSION['user_role'] ?? '';
-$dept    = $_SESSION['user_dept'] ?? '';
 ?>
 <nav class="navbar">
   <a href="/scms/admin/dashboard.php" class="navbar-brand">
     <i class="fa-solid fa-shield-halved"></i> SCMS <span>Admin Panel</span>
   </a>
   <div class="navbar-nav">
-    <span style="color:rgba(255,255,255,.6);font-size:.8rem;margin-right:.5rem;">
-      <i class="fa fa-user-circle"></i> <?= h($_SESSION['user_name']??'') ?>
+    <span style="color:rgba(255,255,255,.6);font-size:.82rem;margin-right:.25rem;">
+      <i class="fa fa-user-circle"></i> <?= h($_SESSION['user_name'] ?? '') ?>
       <span style="background:var(--gold);color:var(--navy);border-radius:10px;padding:1px 8px;font-size:.7rem;font-weight:700;margin-left:.3rem;"><?= h(ucfirst($role)) ?></span>
     </span>
     <a href="/scms/admin/logout.php" class="nav-link"><i class="fa fa-right-from-bracket"></i> Logout</a>
@@ -19,16 +19,16 @@ $dept    = $_SESSION['user_dept'] ?? '';
 <aside class="sidebar">
   <div class="sidebar-section">
     <div class="sidebar-label">Main</div>
-    <a href="/scms/admin/dashboard.php" class="sidebar-link <?= $current==='dashboard.php'?'active':'' ?>"><i class="fa fa-gauge-high"></i> Dashboard</a>
-    <a href="/scms/admin/concerns.php"  class="sidebar-link <?= $current==='concerns.php'?'active':'' ?>"><i class="fa fa-list"></i> All Concerns</a>
+    <a href="/scms/admin/dashboard.php"   class="sidebar-link <?= $current==='dashboard.php'  ?'active':'' ?>"><i class="fa fa-gauge-high"></i> Dashboard</a>
+    <a href="/scms/admin/concerns.php"    class="sidebar-link <?= $current==='concerns.php'   ?'active':'' ?>"><i class="fa fa-list"></i> All Concerns</a>
     <a href="/scms/admin/my_concerns.php" class="sidebar-link <?= $current==='my_concerns.php'?'active':'' ?>"><i class="fa fa-inbox"></i> My Queue</a>
   </div>
   <div class="sidebar-section">
     <div class="sidebar-label">Management</div>
-    <a href="/scms/admin/audit.php"  class="sidebar-link <?= $current==='audit.php'?'active':'' ?>"><i class="fa fa-scroll"></i> Audit Trail</a>
+    <a href="/scms/admin/audit.php"   class="sidebar-link <?= $current==='audit.php'  ?'active':'' ?>"><i class="fa fa-scroll"></i> Audit Trail</a>
     <a href="/scms/admin/reports.php" class="sidebar-link <?= $current==='reports.php'?'active':'' ?>"><i class="fa fa-chart-bar"></i> Reports</a>
-    <?php if(in_array($role,['superadmin','admin'])): ?>
-    <a href="/scms/admin/users.php" class="sidebar-link <?= $current==='users.php'?'active':'' ?>"><i class="fa fa-users"></i> Staff Users</a>
+    <?php if (in_array($role, ['superadmin','admin'])): ?>
+    <a href="/scms/admin/users.php"   class="sidebar-link <?= $current==='users.php'  ?'active':'' ?>"><i class="fa fa-users"></i> Staff Users</a>
     <?php endif; ?>
   </div>
   <div class="sidebar-section">

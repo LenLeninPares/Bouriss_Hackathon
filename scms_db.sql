@@ -6,6 +6,13 @@
 CREATE DATABASE IF NOT EXISTS scms_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE scms_db;
 
+DROP TABLE IF EXISTS sla_escalations;
+DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS audit_log;
+DROP TABLE IF EXISTS attachments;
+DROP TABLE IF EXISTS concerns;
+DROP TABLE IF EXISTS users;
+
 CREATE TABLE users (
     id          INT AUTO_INCREMENT PRIMARY KEY,
     name        VARCHAR(120) NOT NULL,
@@ -30,7 +37,7 @@ CREATE TABLE concerns (
     description     TEXT NOT NULL,
     urgency         ENUM('Low','Medium','High','Critical') DEFAULT 'Medium',
     status          ENUM('Submitted','Routed','Read','Screened','Resolved','Escalated') DEFAULT 'Submitted',
-    assigned_to     INT,
+    assigned_to     INT NULL,
     department      ENUM('Academic','Financial','Welfare') NOT NULL,
     sla_deadline_read       DATETIME,
     sla_deadline_screening  DATETIME,
@@ -53,17 +60,15 @@ CREATE TABLE attachments (
 
 CREATE TABLE audit_log (
     id          INT AUTO_INCREMENT PRIMARY KEY,
-    concern_id  INT,
-    actor_id    INT,
+    concern_id  INT NULL,
+    actor_id    INT NULL,
     actor_name  VARCHAR(120),
     action      VARCHAR(80) NOT NULL,
     old_value   TEXT,
     new_value   TEXT,
     ip_address  VARCHAR(45),
     notes       TEXT,
-    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (concern_id) REFERENCES concerns(id) ON DELETE SET NULL,
-    FOREIGN KEY (actor_id)   REFERENCES users(id) ON DELETE SET NULL
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 CREATE TABLE notifications (
@@ -80,15 +85,16 @@ CREATE TABLE notifications (
 ) ENGINE=InnoDB;
 
 CREATE TABLE sla_escalations (
-    id          INT AUTO_INCREMENT PRIMARY KEY,
-    concern_id  INT NOT NULL,
-    rule        VARCHAR(80),
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    concern_id   INT NOT NULL,
+    rule         VARCHAR(80),
     triggered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (concern_id) REFERENCES concerns(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- ── Seed Users  (password = "password") ──────────────────────
 INSERT INTO users (name, email, password, role, department) VALUES
-('Super Admin',    'admin@scms.edu',     '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'superadmin', 'Academic'),
-('Academic Staff', 'academic@scms.edu',  '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'staff',      'Academic'),
-('Finance Staff',  'finance@scms.edu',   '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'staff',      'Financial'),
-('Welfare Staff',  'welfare@scms.edu',   '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'staff',      'Welfare');
+('Super Admin',    'admin@scms.edu',     '$2y$10$oajv3KjQV2cDSN3uZ5SRg.tG8rrYKP8/484nbZp94FmymZwuXVEXm', 'superadmin', 'Academic'),
+('Academic Staff', 'academic@scms.edu',  '$2y$10$oajv3KjQV2cDSN3uZ5SRg.tG8rrYKP8/484nbZp94FmymZwuXVEXm', 'staff',      'Academic'),
+('Finance Staff',  'finance@scms.edu',   '$2y$10$oajv3KjQV2cDSN3uZ5SRg.tG8rrYKP8/484nbZp94FmymZwuXVEXm', 'staff',      'Financial'),
+('Welfare Staff',  'welfare@scms.edu',   '$2y$10$oajv3KjQV2cDSN3uZ5SRg.tG8rrYKP8/484nbZp94FmymZwuXVEXm', 'staff',      'Welfare');
