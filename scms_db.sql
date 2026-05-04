@@ -92,6 +92,22 @@ CREATE TABLE sla_escalations (
     FOREIGN KEY (concern_id) REFERENCES concerns(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE admin_notifications (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    user_id     INT NOT NULL,
+    concern_id  INT NOT NULL,
+    ticket_no   VARCHAR(20) NOT NULL,
+    type        ENUM('SLA_WARNING','SLA_BREACH','ESCALATED') DEFAULT 'SLA_WARNING',
+    message     TEXT NOT NULL,
+    is_read     TINYINT(1) DEFAULT 0,
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user (user_id),
+    INDEX idx_concern (concern_id),
+    INDEX idx_read (is_read),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (concern_id) REFERENCES concerns(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- ── Seed Users  (password = "password") ──────────────────────
 INSERT INTO users (name, email, password, role, department) VALUES
 ('Super Admin',    'admin@scms.edu',     '$2y$10$oajv3KjQV2cDSN3uZ5SRg.tG8rrYKP8/484nbZp94FmymZwuXVEXm', 'superadmin', 'Academic'),

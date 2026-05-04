@@ -54,6 +54,21 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         audit($cid,'SUBMITTED','','Submitted','Student submitted concern');
         audit($cid,'ROUTED','Submitted','Routed','Auto-routed to '.$cat.' department');
 
+        // Route notification to department staff
+        $dept_staff_email = [
+            'Academic' => 'academic@scms.edu',
+            'Financial' => 'finance@scms.edu',
+            'Welfare' => 'welfare@scms.edu'
+        ];
+        if (isset($dept_staff_email[$cat])) {
+            queue_notif($cid, $dept_staff_email[$cat], "New Concern $ticket_no - $cat Department",
+                "A new student concern has been submitted to the $cat department.\n\n"
+                . "Ticket: $ticket_no\nSubject: $subj\nUrgency: $urg\n\n"
+                . "Please review this concern within 2 business days.\n\n"
+                . "Dashboard: https://yourschool.edu/scms/admin/dashboard.php");
+        }
+
+        // Notify student
         if($email) queue_notif($cid,$email,"Concern $ticket_no Received",
             "Dear ".($anon?'Student':$name).",\n\nYour concern (Ticket: $ticket_no) has been submitted and routed to the $cat department.\n\nTrack: https://yourschool.edu/scms/track.php?ticket=$ticket_no\n\nExpected response: 2 business days.\n\nSCMS Team");
 

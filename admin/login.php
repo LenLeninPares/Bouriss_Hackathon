@@ -141,7 +141,7 @@ $page_title = 'Staff Login';
         </form>
 
         <div class="creds-box">
-          <strong>Demo Accounts</strong> (password: <code style="background:#f1f5f9;padding:1px 5px;border-radius:3px;">password</code>)<br>
+          <strong>Demo Accounts</strong><br>
           <span style="color:#0f1e3c;">admin@scms.edu</span> — Super Admin<br>
           <span style="color:#0f1e3c;">academic@scms.edu</span> — Academic Staff<br>
           <span style="color:#0f1e3c;">finance@scms.edu</span> — Finance Staff<br>

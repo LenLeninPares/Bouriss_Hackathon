@@ -13,8 +13,34 @@ $load=function()use($p,$id){
 $c=$load();
 if(!$c){die('Concern not found.');}
 
+// Auto-read when staff opens concern
+if(in_array($c['status'],['Submitted','Routed'])){
+	$old_status=$c['status'];
+	$p->prepare("UPDATE concerns SET status='Read',updated_at=NOW() WHERE id=?")->execute([$id]);
+	audit($id,'AUTO_READ',$old_status,'Read','Automatically marked as read when staff viewed concern');
+	if($c['student_email']&&!$c['is_anonymous'])
+		queue_notif($id,$c['student_email'],"Concern {$c['ticket_no']} Now Being Reviewed","Your concern has been received and is now being reviewed by our {$c['department']} department staff.\n\nTrack: /scms/track.php?ticket={$c['ticket_no']}");
+	$c=$load(); // Refresh data
+}
+
 $msg='';
-$valid_next=['Submitted'=>['Routed'],'Routed'=>['Read','Escalated'],'Read'=>['Screened','Escalated'],'Screened'=>['Resolved','Escalated'],'Resolved'=>[],'Escalated'=>['Screened','Resolved']];
+$role=$_SESSION['user_role'];
+$is_superadmin=($role==='superadmin');
+
+// Superadmin can only view status of non-escalated concerns, but has full control over escalated ones
+if($is_superadmin && $c['status']!=='Escalated'){
+    // Superadmin: read-only view for non-escalated concerns
+    $valid_next=[];
+    $read_only_msg='<div class="alert alert-info mb-2"><i class="fa fa-info-circle"></i> <strong>Superadmin View:</strong> You can view all concerns but have full control only over escalated ones. The responsible department staff should handle non-escalated concerns.</div>';
+}elseif($is_superadmin && $c['status']==='Escalated'){
+    // Superadmin: full control for escalated concerns
+    $valid_next=['Escalated'=>['Screened','Resolved']];
+    $read_only_msg='';
+}else{
+    // Regular staff/admin: normal workflow
+    $valid_next=['Submitted'=>['Routed'],'Routed'=>['Read','Escalated'],'Read'=>['Screened','Escalated'],'Screened'=>['Resolved','Escalated'],'Resolved'=>[],'Escalated'=>['Screened','Resolved']];
+    $read_only_msg='';
+}
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     $act=$_POST['action']??'';
@@ -38,7 +64,17 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $msg='Assignment updated.';
     } elseif($act==='add_note'){
         $note=trim($_POST['note']??'');
-        if(strlen($note)>2){audit($id,'NOTE','','',$note); $msg='Note added.';}
+        if(strlen($note)>2){
+            audit($id,'NOTE','','',$note);
+            // Auto-screen when staff adds screening notes while in Read status
+            if($c['status']==='Read'){
+                $p->prepare("UPDATE concerns SET status='Screened',updated_at=NOW() WHERE id=?")->execute([$id]);
+                audit($id,'AUTO_SCREENED','Read','Screened','Automatically marked as screened when staff submitted screening notes');
+                if($c['student_email']&&!$c['is_anonymous'])
+                    queue_notif($id,$c['student_email'],"Concern {$c['ticket_no']} - Next Steps","Your concern has been screened and reviewed by our {$c['department']} department staff.\n\nNext steps will be communicated soon.\n\nTrack: /scms/track.php?ticket={$c['ticket_no']}");
+            }
+            $msg='Note added.';
+        }
     }
     $c=$load();
 }
@@ -47,8 +83,7 @@ $logs=$p->prepare("SELECT * FROM audit_log WHERE concern_id=? ORDER BY created_a
 $logs->execute([$id]); $logs=$logs->fetchAll();
 $atts=$p->prepare("SELECT * FROM attachments WHERE concern_id=?");
 $atts->execute([$id]); $atts=$atts->fetchAll();
-$staff=$p->prepare("SELECT id,name FROM users WHERE is_active=1 AND department=? ORDER BY name");
-$staff->execute([$c['department']]); $staff=$staff->fetchAll();
+
 
 $page_title='Concern '.$c['ticket_no'];
 include __DIR__.'/../includes/header.php';
@@ -68,6 +103,7 @@ $cur_ord=$ord[$c['status']]??0;
 </div>
 
 <?php if($msg): ?><div class="alert alert-success mb-2"><i class="fa fa-check"></i> <?=h($msg)?></div><?php endif; ?>
+<?php if(!empty($read_only_msg)): ?><?=$read_only_msg?><?php endif; ?>
 
 <!-- Tracker -->
 <div class="card mb-3">
@@ -101,7 +137,7 @@ $cur_ord=$ord[$c['status']]??0;
           <tr><td style="color:var(--muted);padding:.3rem 0;">Program</td><td><?=h($c['program'])?:'-'?></td></tr>
           <?php endif; ?>
           <tr><td style="color:var(--muted);padding:.3rem 0;">Submitted</td><td><?=date('M d, Y g:i A',strtotime($c['created_at']))?></td></tr>
-          <tr><td style="color:var(--muted);padding:.3rem 0;">Assigned To</td><td><?=h($c['staff_name']??'Unassigned')?></td></tr>
+
           <tr><td style="color:var(--muted);padding:.3rem 0;">SLA Read</td>
             <td><?php $r_ok=$c['sla_deadline_read']>date('Y-m-d H:i:s');?>
               <span style="color:<?=$r_ok?'var(--success)':'var(--danger)'?>;"><?=date('M d, g:i A',strtotime($c['sla_deadline_read']))?> <?=$r_ok?'✓':'⚠ BREACHED'?></span></td></tr>
@@ -133,9 +169,9 @@ $cur_ord=$ord[$c['status']]??0;
     </div>
     <?php endif; ?>
 
-    <!-- Actions (no-print) -->
-    <div class="card no-print">
-      <div class="card-header"><h3><i class="fa fa-gears" style="color:var(--gold);margin-right:.4rem;"></i> Actions</h3></div>
+<!-- Actions (no-print) -->
+    <div class="card no-print" <?=$is_superadmin && $c['status']!=='Escalated'?'style="display:none;"':''?>>
+      <div class="card-header"><h3><i class="fa fa-gears" style="color:var(--gold);margin-right:.4rem;"></i> Actions</h3>
       <div class="card-body" style="display:flex;flex-direction:column;gap:1rem;">
         <?php $next=$valid_next[$c['status']]??[]; if($next): ?>
         <form method="POST">
@@ -154,25 +190,8 @@ $cur_ord=$ord[$c['status']]??0;
           <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fa fa-arrow-right"></i> Update Status</button>
         </form>
         <?php endif; ?>
-        <form method="POST">
-          <input type="hidden" name="action" value="assign">
-          <div class="form-group">
-            <label class="form-label">Assign to Staff</label>
-            <select class="form-select" name="assign_user">
-              <option value="">— Unassigned —</option>
-              <?php foreach($staff as $s): ?><option value="<?=$s['id']?>" <?=$c['assigned_to']==$s['id']?'selected':''?>><?=h($s['name'])?></option><?php endforeach; ?>
-            </select>
-          </div>
-          <button type="submit" class="btn btn-outline btn-sm" style="width:100%;justify-content:center;"><i class="fa fa-user-check"></i> Assign</button>
-        </form>
-        <form method="POST">
-          <input type="hidden" name="action" value="add_note">
-          <div class="form-group">
-            <label class="form-label">Internal Note</label>
-            <textarea class="form-control" name="note" rows="2" placeholder="Logged in audit trail only..." required></textarea>
-          </div>
-          <button type="submit" class="btn btn-outline btn-sm" style="width:100%;justify-content:center;"><i class="fa fa-note-sticky"></i> Add Note</button>
-        </form>
+
+
       </div>
     </div>
   </div>

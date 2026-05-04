@@ -5,10 +5,56 @@ check_sla();
 $page_title='Dashboard';
 
 $p=db();
-$total     =$p->query("SELECT COUNT(*) FROM concerns")->fetchColumn();
-$open      =$p->query("SELECT COUNT(*) FROM concerns WHERE status NOT IN('Resolved','Escalated')")->fetchColumn();
-$resolved  =$p->query("SELECT COUNT(*) FROM concerns WHERE status='Resolved'")->fetchColumn();
-$escalated =$p->query("SELECT COUNT(*) FROM concerns WHERE status='Escalated'")->fetchColumn();
+$role = $_SESSION['user_role'];
+$dept_filter = '';
+$params = [];
+if ($role !== 'superadmin' && isset($_SESSION['user_dept'])) {
+    $dept_filter = ' WHERE department = ?';
+    $params = [$_SESSION['user_dept']];
+}
+
+$total_stmt = $p->prepare("SELECT COUNT(*) FROM concerns".$dept_filter);
+$total_stmt->execute($params);
+$total = $total_stmt->fetchColumn();
+
+$open_query = "SELECT COUNT(*) FROM concerns";
+if ($dept_filter) {
+  $open_query .= " WHERE department = ?";
+  $open_params = [$_SESSION['user_dept']];
+  $open_query .= " AND status NOT IN('Resolved','Escalated')";
+} else {
+  $open_query .= " WHERE status NOT IN('Resolved','Escalated')";
+  $open_params = [];
+}
+$open_stmt = $p->prepare($open_query);
+$open_stmt->execute($open_params ?? $params);
+$open = $open_stmt->fetchColumn();
+
+$resolved_query = "SELECT COUNT(*) FROM concerns";
+if ($dept_filter) {
+  $resolved_query .= " WHERE department = ?";
+  $resolved_params = [$_SESSION['user_dept']];
+  $resolved_query .= " AND status='Resolved'";
+} else {
+  $resolved_query .= " WHERE status='Resolved'";
+  $resolved_params = [];
+}
+$resolved_stmt = $p->prepare($resolved_query);
+$resolved_stmt->execute($resolved_params ?? $params);
+$resolved = $resolved_stmt->fetchColumn();
+
+$escalated_query = "SELECT COUNT(*) FROM concerns";
+if ($dept_filter) {
+  $escalated_query .= " WHERE department = ?";
+  $escalated_params = [$_SESSION['user_dept']];
+  $escalated_query .= " AND status='Escalated'";
+} else {
+  $escalated_query .= " WHERE status='Escalated'";
+  $escalated_params = [];
+}
+$escalated_stmt = $p->prepare($escalated_query);
+$escalated_stmt->execute($escalated_params ?? $params);
+$escalated = $escalated_stmt->fetchColumn();
 $escRate   =$total>0?round($escalated/$total*100,1):0;
 
 // Avg response time (hours) for resolved
@@ -147,32 +193,59 @@ include __DIR__.'/../includes/admin_nav.php';
   </div>
 </div>
 
-<!-- Recent Concerns -->
-<div class="card mb-3">
-  <div class="card-header">
-    <h3><i class="fa fa-list" style="color:var(--muted);margin-right:.4rem;"></i> Recent Concerns</h3>
-    <a href="/scms/admin/concerns.php" class="btn btn-outline btn-sm">View All</a>
-  </div>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Ticket</th><th>Subject</th><th>Category</th><th>Urgency</th><th>Status</th><th>Submitted</th><th>Action</th></tr></thead>
-      <tbody>
-        <?php foreach($recent as $r): ?>
-        <tr>
-          <td><span class="ticket-no"><?=h($r['ticket_no'])?></span></td>
-          <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="<?=h($r['subject'])?>"><?=h($r['subject'])?></td>
-          <td><?=h($r['category'])?></td>
-          <td><?=urgency_badge($r['urgency'])?></td>
-          <td><?=status_badge($r['status'])?></td>
-          <td style="white-space:nowrap;"><?=date('M d, Y',strtotime($r['created_at']))?></td>
-          <td><a href="/scms/admin/concern_view.php?id=<?=$r['id']?>" class="btn btn-primary btn-sm"><i class="fa fa-eye"></i></a></td>
-        </tr>
-        <?php endforeach; ?>
-        <?php if(!$recent): ?><tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No concerns yet.</td></tr><?php endif; ?>
-      </tbody>
-    </table>
-  </div>
-</div>
-
 </div></div><!-- close admin-content + admin-layout -->
+<script>
+// 20-minute notification polling for pending concerns
+(function(){
+  const pollInterval = 20 * 60 * 1000; // 20 minutes in ms
+  const notifiedConcerns = new Set(JSON.parse(localStorage.getItem('notifiedConcerns') || '[]'));
+
+  function showToastNotification(concern) {
+    const toastContainer = document.createElement('div');
+    toastContainer.className = 'toast-notification warning';
+    toastContainer.innerHTML = `
+      <span class="toast-close" onclick="this.closest('.toast-notification').remove()">✕</span>
+      <div class="toast-notification-title">🔔 Action Required: ${concern.ticket_no}</div>
+      <div class="toast-notification-text">
+        <strong>${concern.student_name}</strong><br>
+        Category: ${concern.category} | Urgency: ${concern.urgency}
+      </div>
+      <div class="toast-notification-meta">
+        Current Status: ${concern.status} • ${concern.time_remaining_text}
+      </div>
+      <a href="/scms/admin/concern_view.php?id=${concern.id}" class="toast-notification-link">
+        View Concern →
+      </a>
+    `;
+    document.body.appendChild(toastContainer);
+
+    // Auto-dismiss after 5 seconds
+    setTimeout(() => {
+      toastContainer.style.animation = 'slideIn 0.3s ease-out reverse';
+      setTimeout(() => toastContainer.remove(), 300);
+    }, 5000);
+  }
+
+  function pollPendingConcerns() {
+    fetch('/scms/admin/api/pending_concerns.php')
+      .then(r => r.json())
+      .then(concerns => {
+        concerns.forEach(concern => {
+          if (!notifiedConcerns.has(concern.id)) {
+            showToastNotification(concern);
+            notifiedConcerns.add(concern.id);
+          }
+        });
+        localStorage.setItem('notifiedConcerns', JSON.stringify(Array.from(notifiedConcerns)));
+      })
+      .catch(err => console.error('Polling error:', err));
+  }
+
+  // Initial check on page load
+  setTimeout(pollPendingConcerns, 1000);
+
+  // Then poll every 20 minutes
+  setInterval(pollPendingConcerns, pollInterval);
+})();
+</script>
 <?php include __DIR__.'/../includes/footer.php'; ?>

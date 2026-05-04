@@ -169,9 +169,125 @@ document.querySelectorAll('[data-maxlength]').forEach(el => {
   });
 });
 
+// ── Realtime bell polling & notifications ────────────────────────
+let pollInterval, notifDropdown;
+function startBellPolling() {
+  const bellIcon = document.querySelector('.fa-bell');
+  const badge = document.querySelector('.badge');
+  if (!bellIcon) return;
+
+  function pollBell() {
+    fetch('/scms/admin/api/pending_concerns.php', { credentials: 'same-origin' })
+      .then(r => r.json())
+      .then(data => {
+        const count = data.overdue_count;
+        if (badge) {
+          if (count > 0) {
+            badge.textContent = count;
+            badge.style.display = 'inline-block';
+            bellIcon.classList.add('bell-warning');
+          } else {
+            badge.style.display = 'none';
+            bellIcon.classList.remove('bell-warning');
+          }
+        }
+      })
+      .catch(() => {});  
+  }
+
+  pollInterval = setInterval(pollBell, 300000); // 5min
+  setTimeout(pollBell, 1000);
+}
+
+function toggleBellDropdown(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  
+  if (!notifDropdown) {
+    notifDropdown = document.getElementById('bell-dropdown');
+    if (!notifDropdown) return;
+  }
+  
+  const isOpen = notifDropdown.classList.contains('show');
+  
+  // Close all other dropdowns
+  document.querySelectorAll('.bell-dropdown.show').forEach(d => d.classList.remove('show'));
+  
+  if (!isOpen) {
+    // Load notifications
+    fetch('/scms/admin/api/notifications.php', { credentials: 'same-origin' })
+      .then(r => r.json())
+      .then(data => loadNotifications(data.notifications))
+      .catch(() => loadNotifications([]));
+    
+    notifDropdown.classList.add('show');
+  } else {
+    notifDropdown.classList.remove('show');
+  }
+}
+
+function loadNotifications(notifs) {
+  const list = document.querySelector('.bell-list');
+  if (!list) return;
+  
+  if (notifs.length === 0) {
+    list.innerHTML = '<div class="bell-item text-muted text-center py-4">No new notifications</div>';
+    return;
+  }
+  
+  // Play ring sound
+  const audio = new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF9vAAA...'); // Short beep
+  audio.volume = 0.3; audio.play().catch(() => {});
+  
+  list.innerHTML = notifs.map(n => {
+    const ago = n.mins_ago ? `${n.mins_ago}min ago` : 'just now';
+    const dept = n.department || 'All Depts';
+    const queueLink = `/scms/admin/my_concerns.php#${n.concern_id}`;
+    return `
+      <a href="${queueLink}" class="bell-item" onclick="markNotificationRead(${n.id});">
+        <div><strong>🎫 ${n.ticket_no} • ${n.category} (${dept})</strong></div>
+        <div>${n.subject || 'SLA Alert'} • ${n.status} • ${ago}</div>
+        ${n.staff_name ? `<div style="font-size:.75rem;color:var(--muted);">${n.staff_name}</div>` : ''}
+      </a>
+    `;
+  }).join('') + '<div class="bell-item more">View all...</div>';
+}
+
+function markNotificationRead(id) {
+  fetch('/scms/admin/api/mark_read.php', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id}),
+    credentials: 'same-origin'
+  }).then(() => {
+    // Update badge
+    const badge = document.querySelector('.badge');
+    if (badge) {
+      const count = parseInt(badge.textContent) - 1;
+      if (count > 0) {
+        badge.textContent = count;
+      } else {
+        badge.style.display = 'none';
+        document.querySelector('.fa-bell')?.classList.remove('bell-warning');
+      }
+    }
+  });
+}
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('.bell-link')) {
+    document.querySelector('.bell-dropdown')?.classList.remove('show');
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) startBellPolling();
+});
+
 // ── Init ──────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   initAutoClassify();
   initFileDropzone();
   initAnonToggle();
+  startBellPolling();
 });

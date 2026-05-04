@@ -6,8 +6,24 @@ define('DB_NAME','scms_db');
 define('SITE_NAME','SCMS');
 define('UPLOAD_DIR',__DIR__.'/../uploads/');
 define('UPLOAD_URL','/scms/uploads/');
-define('SLA_READ_HOURS',48);
-define('SLA_SCREEN_HOURS',120);
+
+// ── SLA Hours ─────────────────────────────────────────────────
+define('SLA_READ_HOURS',    48);    // 2 days → staff must read within 48 hours
+define('SLA_SCREEN_HOURS',  120);   // 5 days → staff must screen/take action within 120 hours
+
+// ── Inactivity warning trigger (in minutes) ───────────────────
+define('INACTIVITY_WARN_MINUTES', 20);  // Production: 20 minutes
+define('TEST_SLA_MINUTES', 5);         // Testing: 5 minutes realtime
+
+// ── Category → staff email mapping ───────────────────────────
+define('CATEGORY_STAFF', json_encode([
+    'Academic'  => 'academic@scms.edu',
+    'Financial' => 'finance@scms.edu',
+    'Welfare'   => 'welfare@scms.edu',
+]));
+
+// ── Escalated concerns go to superadmin ──────────────────────
+define('ESCALATION_ADMIN_EMAIL', 'admin@scms.edu');
 
 function db(): PDO {
     static $pdo = null;
@@ -37,20 +53,18 @@ function gen_ticket(): string {
     return 'SCM-'.date('Y').'-'.strtoupper(substr(uniqid(), -6));
 }
 
-// Safe audit — no FK constraint on audit_log.concern_id so concern_id=0 is fine
 function audit(int $cid, string $action, string $old = '', string $new = '', string $notes = '') {
     if (session_status() === PHP_SESSION_NONE) session_start();
     $actor_id   = $_SESSION['user_id']   ?? null;
     $actor_name = $_SESSION['user_name'] ?? 'System';
     $ip         = $_SERVER['REMOTE_ADDR'] ?? '';
-    $cid_val    = $cid > 0 ? $cid : null; // NULL instead of 0 to avoid issues
+    $cid_val    = $cid > 0 ? $cid : null;
     try {
         db()->prepare(
             "INSERT INTO audit_log (concern_id,actor_id,actor_name,action,old_value,new_value,ip_address,notes)
              VALUES (?,?,?,?,?,?,?,?)"
         )->execute([$cid_val, $actor_id, $actor_name, $action, $old, $new, $ip, $notes]);
     } catch (Exception $e) {
-        // Don't crash the app if audit fails
         error_log('Audit log error: '.$e->getMessage());
     }
 }
@@ -65,11 +79,165 @@ function queue_notif(int $cid, string $recip, string $subj, string $msg) {
     }
 }
 
+/**
+ * Push in-app notification to a specific staff user.
+ * Deduplicates — won't spam same warning for same concern.
+ */
+function push_admin_notif(int $user_id, int $concern_id, string $ticket_no, string $type, string $message) {
+    try {
+        $exists = db()->prepare(
+            "SELECT id FROM admin_notifications
+             WHERE user_id=? AND concern_id=? AND type=? AND is_read=0 LIMIT 1"
+        );
+        $exists->execute([$user_id, $concern_id, $type]);
+        if (!$exists->fetch()) {
+            db()->prepare(
+                "INSERT INTO admin_notifications (user_id, concern_id, ticket_no, type, message)
+                 VALUES (?,?,?,?,?)"
+            )->execute([$user_id, $concern_id, $ticket_no, $type, $message]);
+        }
+    } catch (Exception $e) {
+        error_log('Admin notification error: '.$e->getMessage());
+    }
+}
+
+/**
+ * Get unread notification count for the logged-in staff user.
+ */
+function get_unread_notif_count(): int {
+    if (session_status() === PHP_SESSION_NONE) session_start();
+    $uid = $_SESSION['user_id'] ?? null;
+    if (!$uid) return 0;
+    try {
+        $s = db()->prepare("SELECT COUNT(*) FROM admin_notifications WHERE user_id=? AND is_read=0");
+        $s->execute([$uid]);
+        return (int)$s->fetchColumn();
+    } catch (Exception $e) {
+        return 0;
+    }
+}
+
+/**
+ * MAIN NOTIFICATION LOGIC
+ *
+ * Checks 3 scenarios:
+ * 1. Concern unread (Submitted/Routed) for >= INACTIVITY_WARN_MINUTES
+ *    → notify the category staff (academic/finance/welfare)
+ *
+ * 2. Concern read but not screened for >= INACTIVITY_WARN_MINUTES
+ *    → notify the category staff
+ *
+ * 3. Concern is Escalated
+ *    → notify superadmin (admin@scms.edu)
+ */
+function check_admin_notifications() {
+    if (session_status() === PHP_SESSION_NONE) session_start();
+    $p            = db();
+    $warn_minutes = min(INACTIVITY_WARN_MINUTES, TEST_SLA_MINUTES ?? INACTIVITY_WARN_MINUTES);  // Use test mode if defined
+    $cat_staff    = json_decode(CATEGORY_STAFF, true);
+
+    // ── Scenario 1: No action taken (Submitted/Routed) ────────────────────
+    $stmt = $p->prepare(
+        "SELECT c.id, c.ticket_no, c.subject, c.category,
+                c.student_name, c.assigned_to, c.updated_at
+         FROM concerns c
+         WHERE c.status IN ('Submitted', 'Routed')
+           AND c.updated_at <= DATE_SUB(NOW(), INTERVAL ? MINUTE)"
+    );
+    $stmt->execute([$warn_minutes]);
+
+    foreach ($stmt->fetchAll() as $c) {
+        $email = $cat_staff[$c['category']] ?? null;
+        if (!$email) continue;
+
+        $staff = $p->prepare("SELECT id, name FROM users WHERE email=? AND is_active=1 LIMIT 1");
+        $staff->execute([$email]);
+        $staff = $staff->fetch();
+        if (!$staff) continue;
+
+        $student = $c['student_name'] ?: 'Anonymous';
+        push_admin_notif(
+            $staff['id'],
+            $c['id'],
+            $c['ticket_no'],
+            'SLA_WARNING',
+            "🕐 <strong>Action Required!</strong> &nbsp;|&nbsp; "
+            . "Ticket: <strong>{$c['ticket_no']}</strong> &nbsp;|&nbsp; "
+            . "Student: <strong>{$student}</strong> &nbsp;|&nbsp; "
+            . "Subject: <em>{$c['subject']}</em> &nbsp;|&nbsp; "
+            . "No action taken for <strong>{$warn_minutes} min</strong>. Please review now."
+        );
+    }
+
+    // ── Scenario 2: Read but not Screened ─────────────────────────────────
+    $stmt2 = $p->prepare(
+        "SELECT c.id, c.ticket_no, c.subject, c.category,
+                c.student_name, c.assigned_to, c.updated_at
+         FROM concerns c
+         WHERE c.status = 'Read'
+           AND c.updated_at <= DATE_SUB(NOW(), INTERVAL ? MINUTE)"
+    );
+    $stmt2->execute([$warn_minutes]);
+
+    foreach ($stmt2->fetchAll() as $c) {
+        $email = $cat_staff[$c['category']] ?? null;
+        if (!$email) continue;
+
+        $staff = $p->prepare("SELECT id, name FROM users WHERE email=? AND is_active=1 LIMIT 1");
+        $staff->execute([$email]);
+        $staff = $staff->fetch();
+        if (!$staff) continue;
+
+        $student = $c['student_name'] ?: 'Anonymous';
+        push_admin_notif(
+            $staff['id'],
+            $c['id'],
+            $c['ticket_no'],
+            'SLA_WARNING',
+            "🔍 <strong>Screening Needed!</strong> &nbsp;|&nbsp; "
+            . "Ticket: <strong>{$c['ticket_no']}</strong> &nbsp;|&nbsp; "
+            . "Student: <strong>{$student}</strong> &nbsp;|&nbsp; "
+            . "Subject: <em>{$c['subject']}</em> &nbsp;|&nbsp; "
+            . "Has been Read but not Screened for <strong>{$warn_minutes} min</strong>."
+        );
+    }
+
+    // ── Scenario 3: Escalated → notify superadmin ─────────────────────────
+    $admin = $p->prepare("SELECT id FROM users WHERE email=? AND is_active=1 LIMIT 1");
+    $admin->execute([ESCALATION_ADMIN_EMAIL]);
+    $admin = $admin->fetch();
+
+    if ($admin) {
+        $esc = $p->query(
+            "SELECT c.id, c.ticket_no, c.subject, c.student_name, c.category
+             FROM concerns c
+             WHERE c.status = 'Escalated'"
+        );
+        foreach ($esc->fetchAll() as $c) {
+            $student = $c['student_name'] ?: 'Anonymous';
+            push_admin_notif(
+                $admin['id'],
+                $c['id'],
+                $c['ticket_no'],
+                'SLA_BREACH',
+                "🚨 <strong>Escalated Concern!</strong> &nbsp;|&nbsp; "
+                . "Ticket: <strong>{$c['ticket_no']}</strong> &nbsp;|&nbsp; "
+                . "Student: <strong>{$student}</strong> &nbsp;|&nbsp; "
+                . "Subject: <em>{$c['subject']}</em> &nbsp;|&nbsp; "
+                . "Category: <strong>{$c['category']}</strong> — requires your immediate attention."
+            );
+        }
+    }
+}
+
+/**
+ * SLA auto-escalation.
+ */
 function check_sla() {
     $p = db();
-    // Auto-escalate if >2 days not read
+
     $stmt = $p->query(
-        "SELECT id,ticket_no,student_email FROM concerns
+        "SELECT id, ticket_no, student_email FROM concerns
          WHERE status IN ('Submitted','Routed') AND sla_deadline_read < NOW()"
     );
     foreach ($stmt->fetchAll() as $c) {
@@ -78,11 +246,11 @@ function check_sla() {
         audit($c['id'], 'SLA_ESCALATE', 'Active', 'Escalated', 'Auto: read SLA breach');
         if ($c['student_email'])
             queue_notif($c['id'], $c['student_email'], 'Concern '.$c['ticket_no'].' Escalated',
-                'Your concern was escalated because it was not reviewed within 2 days.');
+                'Your concern was escalated because it was not reviewed within the required time.');
     }
-    // Auto-escalate if >5 days not screened
+
     $stmt2 = $p->query(
-        "SELECT id,ticket_no,student_email FROM concerns
+        "SELECT id, ticket_no, student_email FROM concerns
          WHERE status='Read' AND sla_deadline_screening < NOW()"
     );
     foreach ($stmt2->fetchAll() as $c) {
@@ -91,8 +259,10 @@ function check_sla() {
         audit($c['id'], 'SLA_ESCALATE', 'Read', 'Escalated', 'Auto: screening SLA breach');
         if ($c['student_email'])
             queue_notif($c['id'], $c['student_email'], 'Concern '.$c['ticket_no'].' Escalated',
-                'Your concern was escalated because it was not screened within 5 days.');
+                'Your concern was escalated because it was not screened within the required time.');
     }
+
+    check_admin_notifications();
 }
 
 function require_auth(array $roles = []) {
